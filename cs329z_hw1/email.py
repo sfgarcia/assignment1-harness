@@ -1,5 +1,6 @@
-from typing import Callable
 import json
+from typing import Callable
+
 from cs329z_hw1.types import Email, LMCallable
 
 
@@ -8,72 +9,46 @@ def email_qa(
     search: Callable[[str, int], list[Email]],
     lm: LMCallable,
 ) -> dict:
-    search_results = search(question, 5)
-    emails_content = ""
-    for email in search_results:
-        context = {key: email.get(key) for key in ("from", "to", "date", "subject", "body")}
-        emails_content += f"""
-            {email.get("id")}:
+    prompt = """Answer the question based on the emails provided.
+Return JSON: {"answer": string or null, "support": [email ids]}.
+Use null if no answer was found. Support must contain only IDs of emails
+returned by search. If there is not enough evidence, instead return a new
+search query as JSON: {"query": "search terms"}."""
 
-            {json.dumps(context, ensure_ascii=False)}
-        """
-
-    PROMPT = f"""
-        Answer the question I'll ask based on the emails provided:
-
-        {emails_content}
-
-        The answer should be in this format (JSON):
-
-        {{"answer": str | None, "support": list[str]}}
-        - ``answer`` is None when no answer was found.
-        - ``support`` is a list of email ids, each the id of an email that
-            ``search`` returned during this call. It may be empty.
-
-        If you don't have enough evidence to answer the question, return
-        a new search query to find more emails in this format (JSON):
-
-        {{"query": str}}
-    """
-    response = lm([
-        {"role": "system", "content": PROMPT},
-        {"role": "user", "content": question,}
-    ])
-
+    query = question
+    found_ids = set()
     result = {"answer": None, "support": []}
-    try:
-        parsed = json.loads(response)
-        result["answer"] = parsed.get("answer")
-        result["support"] = parsed.get("support", [])
-    except (json.JSONDecodeError, TypeError):
-        pass
 
-    print(parsed)
-
-    if query := parsed.get("query"):
-        search_results= search(query, 5)
-        emails_content = ""
-        for email in search_results:
-            context = {key: email.get(key) for key in ("from", "to", "date", "subject", "body")}
-            emails_content += f"""
-                {email.get("id")}:
-    
-                {json.dumps(context, ensure_ascii=False)}
-            """
-        PROMPT += f"""
-            More emails found:
-
-            {emails_content}
-        """
+    # One initial search and, when requested by the model, one follow-up.
+    for _ in range(2):
+        emails = search(query, 5)
+        found_ids.update(email["id"] for email in emails)
+        contexts = [
+            {key: email.get(key) for key in ("id", "from", "to", "date", "subject", "body")}
+            for email in emails
+        ]
+        prompt += "\nEmails found:\n" + json.dumps(contexts, ensure_ascii=False)
         response = lm([
-            {"role": "system", "content": PROMPT},
-            {"role": "user", "content": question,}
+            {"role": "system", "content": prompt},
+            {"role": "user", "content": question},
         ])
+
         try:
             parsed = json.loads(response)
-            result["answer"] = parsed.get("answer")
-            result["support"] = parsed.get("support", [])
         except (json.JSONDecodeError, TypeError):
-            pass
+            break
+        if not isinstance(parsed, dict):
+            break
+
+        answer = parsed.get("answer")
+        support = parsed.get("support")
+        result = {
+            "answer": answer if isinstance(answer, str) else None,
+            "support": [item for item in support if isinstance(item, str) and item in found_ids]
+            if isinstance(support, list) else [],
+        }
+        query = parsed.get("query")
+        if not isinstance(query, str) or not query.strip():
+            break
 
     return result
