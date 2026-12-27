@@ -204,7 +204,7 @@ def run_render_tools(schemas: list[dict]) -> str:
 
         To use a tool you should return this JSON:
 
-        {{"name": "Chosen tool" (str), "args": "Arguments given to the tool" (dict)}}
+        {{"text": "LLM response", "name": "Chosen tool" (str), "args": "Arguments given to the tool" (dict)}}
     """
     return prompt
 
@@ -228,14 +228,16 @@ def run_parse_response(text: str) -> ParsedResponse:
     """
     try:
         parsed = json.loads(text)
-        result = {
-            "name": parsed.get("name"),
-            "args": parsed.get("args"),
-        }
+        if isinstance(parsed, dict):
+            result = {
+                "name": parsed.get("name"),
+                "args": parsed.get("args"),
+                "text": parsed.get("text"),
+            }
     except json.JSONDecodeError as e:
-        return ParsedResponse(text, None, e)
+        return ParsedResponse(text)
     if result["name"]:
-        return ParsedResponse(parsed, ToolCall(result["name"], result["args"]))
+        return ParsedResponse(parsed["text"], ToolCall(result["name"], result["args"]))
     return ParsedResponse("", None, " ")
 
 
@@ -255,13 +257,12 @@ def run_format_tool_call(text: str, call: ToolCall) -> str:
       complete call in your own format.
     * ``call`` is not modified.
     """
-    return f"""
-        {{
-        "name": {call.name},
-        "args": {call.args},
-        "text": {text},
-        }}
-    """
+    call = {
+        "name": call.name,
+        "args": call.args,
+        "text": text,
+    }
+    return json.dumps(call)
 
 
 def run_agent_session(
