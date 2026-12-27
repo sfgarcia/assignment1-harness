@@ -38,26 +38,6 @@ def bm25_search(index: BM25Info, query: str, k: int) -> list[tuple[int, float]]:
     ordered = sorted(scores.items(), key=lambda par: (-par[1], par[0]))
     return ordered[:k]
 
-def bm25_search_back(index: BM25Info, query: str, k: int) -> list[tuple[int, float]]:
-    k1 = 1.5
-    b = 0.75
-    scores = []
-    query_tokens = set(tokenize(query))
-    for i in range(len(index.document_length)):
-        score = 0
-        for token in query_tokens:
-            N = index.n_documents
-            n = len(index.index[token]) if token in index.index else 0
-            idf = math.log((N - n + 0.5) / (n + 0.5) + 1)
-            f = index.index.get(token, {}).get(i, 0)
-            score += (idf * f * (k1 + 1)) / (f + k1 * (1 - b + b * index.document_length[i] / index.avg_length))
-
-        if score > 0:
-            scores.append((i, score))
-
-    scores.sort(key=lambda par: (-par[1], par[0]))
-    return scores[:k]
-
 if __name__ == "__main__":
     docs = ["Gato negro gato", "Perro negro", "Perro blanco", ""]
     expected_index = {
