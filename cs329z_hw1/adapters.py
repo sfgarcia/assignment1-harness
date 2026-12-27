@@ -28,6 +28,7 @@ of this call.
 from __future__ import annotations
 
 from typing import Any, Callable, Optional
+import json
 
 from cs329z_hw1.types import (
     AgentConfig,
@@ -196,7 +197,16 @@ def run_render_tools(schemas: list[dict]) -> str:
     this text, the model must write a correct call for at least 18 of the 20
     requests in tests/fixtures/agent_protocol_requests.json.
     """
-    raise NotImplementedError
+    prompt = f"""
+        These are the tools you have available to use:
+
+        {json.dumps(schemas, ensure_ascii=False)}
+
+        To use a tool you should return this JSON:
+
+        {{"name": "Chosen tool" (str), "args": "Arguments given to the tool" (dict)}}
+    """
+    return prompt
 
 
 def run_parse_response(text: str) -> ParsedResponse:
@@ -216,7 +226,17 @@ def run_parse_response(text: str) -> ParsedResponse:
       is exactly the original call, never a different one. If the cut is
       inside the arguments, ``tool_call`` is None and ``error`` is set.
     """
-    raise NotImplementedError
+    try:
+        parsed = json.loads(text)
+        result = {
+            "name": parsed.get("name"),
+            "args": parsed.get("args"),
+        }
+    except json.JSONDecodeError as e:
+        return ParsedResponse(text, None, e)
+    if result["name"]:
+        return ParsedResponse(parsed, ToolCall(result["name"], result["args"]))
+    return ParsedResponse("", None, " ")
 
 
 def run_format_tool_call(text: str, call: ToolCall) -> str:
@@ -235,7 +255,13 @@ def run_format_tool_call(text: str, call: ToolCall) -> str:
       complete call in your own format.
     * ``call`` is not modified.
     """
-    raise NotImplementedError
+    return f"""
+        {{
+        "name": {call.name},
+        "args": {call.args},
+        "text": {text},
+        }}
+    """
 
 
 def run_agent_session(
