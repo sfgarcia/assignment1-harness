@@ -23,6 +23,24 @@ def bm25_build(docs: list[str]):
 def bm25_search(index: BM25Info, query: str, k: int) -> list[tuple[int, float]]:
     k1 = 1.5
     b = 0.75
+    scores = {}
+    query_tokens = set(tokenize(query))
+    N = index.n_documents
+
+    for token in query_tokens:
+        n = len(index.index[token]) if token in index.index else 0
+        for doc_id, freq in index.index.get(token, {}).items():
+            idf = math.log((N - n + 0.5) / (n + 0.5) + 1)
+            f = freq
+            contribution = (idf * f * (k1 + 1)) / (f + k1 * (1 - b + b * index.document_length[doc_id] / index.avg_length))
+            scores[doc_id] = contribution + scores.get(doc_id, 0)
+
+    ordered = sorted(scores.items(), key=lambda par: (-par[1], par[0]))
+    return ordered[:k]
+
+def bm25_search_back(index: BM25Info, query: str, k: int) -> list[tuple[int, float]]:
+    k1 = 1.5
+    b = 0.75
     scores = []
     query_tokens = set(tokenize(query))
     for i in range(len(index.document_length)):
