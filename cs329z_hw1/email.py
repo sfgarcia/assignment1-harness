@@ -10,10 +10,10 @@ def email_qa(
 ) -> dict:
     search_results = search(question, 5)
     emails_content = ""
-    for i, email in enumerate(search_results):
+    for email in search_results:
         context = {key: email.get(key) for key in ("from", "to", "date", "subject", "body")}
         emails_content += f"""
-            email_{i}:
+            email_{email.get("id")}:
 
             {json.dumps(context, ensure_ascii=False)}
         """
