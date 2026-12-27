@@ -157,3 +157,10 @@ class DocWindow(TypedDict):
     end_line: int  # 1-based line number of the last line in `text`
     total_lines: int
     text: str
+
+@dataclass
+class BM25Info:
+    index: dict[str, dict[int, int]]
+    document_length: list[int]
+    n_documents: int
+    avg_length: float

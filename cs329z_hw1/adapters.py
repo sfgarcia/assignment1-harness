@@ -31,6 +31,7 @@ from typing import Any, Callable, Optional
 
 from cs329z_hw1.types import (
     AgentConfig,
+    BM25Info,
     DocWindow,
     Email,
     LMCallable,
@@ -96,10 +97,12 @@ def run_bm25_build(docs: list[str]) -> Any:
     back to ``run_bm25_search``. The index over the archive must build in
     under 15 seconds.
     """
-    raise NotImplementedError
+    from  cs329z_hw1.bm25 import bm25_build
+        
+    return bm25_build(docs)
 
 
-def run_bm25_search(index: Any, query: str, k: int) -> list[tuple[int, float]]:
+def run_bm25_search(index: BM25Info, query: str, k: int) -> list[tuple[int, float]]:
     """Problem (bm25).
 
     Return the top-k ``(doc_id, score)`` pairs for ``query`` as
@@ -117,7 +120,9 @@ def run_bm25_search(index: Any, query: str, k: int) -> list[tuple[int, float]]:
       query on average over the archive, and 2 ms for a term that occurs in
       3 of 200,000 documents.
     """
-    raise NotImplementedError
+    from  cs329z_hw1.bm25 import bm25_search
+            
+    return bm25_search(index, query, k)
 
 
 def run_email_qa(
