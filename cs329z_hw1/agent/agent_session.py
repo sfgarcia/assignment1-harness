@@ -1,5 +1,5 @@
-from typing import Any, Callable, Optional
-from dataclasses import dataclass
+from copy import deepcopy
+from typing import Optional
 
 from cs329z_hw1.types import AgentConfig, LMCallable, ToolSpec, AgentResult
 from cs329z_hw1.agent.registry import ToolRegistry
@@ -15,41 +15,33 @@ class AgentSession:
         self.config = config
         self.tools_registry = ToolRegistry(tools)
         self.transcript = []
-        self.messages = []
-        self.mode = ""
+        self.messages = [{"role": "system", "content": render_tools(self.tools_registry.schemas())}]
+        self.mode = config.mode
 
     def set_mode(self, mode: str) -> None:
         self.mode = mode
 
     def send(self, user_message: str) -> AgentResult:
-        # Aquí ocurre el ciclo del agente.
         turns = 0
         tokens = 0
         malformed = 0
-        prompt = render_tools(self.tools_registry.schemas())
         status = "done"
         final_response = "Error"
-        self.messages.extend([
-            {"role": "system", "content": prompt},
-            {"role": "user", "content": user_message},
-        ])
-        self.transcript.extend([
-            {"type": "system", "content": prompt},
-            {"type": "user", "content": user_message},
-        ])
+        self.messages.append({"role": "user", "content": user_message})
+        self.transcript.append({"type": "user", "content": user_message})
 
         while True:
             if malformed >= 3:
                 final_response = "Agent answer was malformed three times in a row"
                 status = "malformed"
                 break
-            if tokens >= self.config.token_budget:
-                final_response = "Agent exceeded the token budget"
-                status = "token_budget"
-                break
             if turns >= self.config.max_turns:
                 final_response = "Agent reached the maximum number of turns"
                 status = "max_turns"
+                break
+            if tokens >= self.config.token_budget:
+                final_response = "Agent exceeded the token budget"
+                status = "token_budget"
                 break
 
             turns += 1
@@ -74,7 +66,7 @@ class AgentSession:
 
             if parsed_response.error:
                 self.messages.extend([
-                    {"role": "assistant", "content": parsed_response.text},
+                    {"role": "assistant", "content": response},
                     {"role": "user", "content": parsed_response.error},
                 ])
                 self.transcript.extend([
@@ -109,10 +101,9 @@ class AgentSession:
             else:
                 self.transcript.append({"type": "assistant", "content": response})
                 self.messages.append({"role": "assistant", "content": response})
-                final_response = response
+                final_response = response if response.strip() else "The agent returned an empty response."
                 break
 
             malformed = 0
 
-        print(final_response)
-        return AgentResult(final_response, status, self.transcript.copy())
+        return AgentResult(final_response, status, deepcopy(self.transcript))
