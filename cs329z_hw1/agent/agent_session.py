@@ -16,31 +16,43 @@ from cs329z_hw1.types import (
     ToolSpec,
 )
 
-def _pending_tool(**_args):
+
+def _pending_tool(**_args) -> None:
     raise NotImplementedError("Esta herramienta se implementará más adelante.")
 
 
-def _default_tools() -> list[ToolSpec]:
-    return [
-        cardinal_spec(name, f"Herramienta Cardinal: {name}.", _pending_tool)
-        for name in CARDINAL_TOOLS
-    ]
+def _resolve_tools(tools: list[ToolSpec] | None, config: AgentConfig) -> list[ToolSpec]:
+    if tools is None:
+        return [
+            cardinal_spec(name, f"Herramienta Cardinal: {name}.", _pending_tool)
+            for name in CARDINAL_TOOLS
+        ]
+
+    session_tools = list(tools)
+    registered_names = {tool.name for tool in session_tools}
+    extras = {}
+    if config.user is not None:
+        extras["ask_user"] = "Pregunta al usuario."
+    if config.memory_dir is not None:
+        extras["remember"] = "Guarda un dato en la memoria."
+        extras["recall"] = "Busca datos en la memoria."
+
+    session_tools.extend(
+        cardinal_spec(name, description, _pending_tool)
+        for name, description in extras.items()
+        if name not in registered_names
+    )
+    return session_tools
 
 
 class AgentSession:
     def __init__(self, lm: LMCallable, tools: list[ToolSpec] | None, config: AgentConfig):
-        session_tools = _default_tools() if tools is None else tools
-        if config.user:
-            session_tools.append(cardinal_spec("ask_user", "Pregunta al usuario.", _pending_tool))
-        if config.memory_dir:
-            session_tools.append(cardinal_spec("remember", "Guarda un dato en la memoria.", _pending_tool))
-            session_tools.append(cardinal_spec("recall", "Busca datos en la memoria.", _pending_tool))
-        self.tools_registry = ToolRegistry(session_tools)
+        self.tools = _resolve_tools(tools, config)
+        self.tools_registry = ToolRegistry(self.tools)
         self.messages = [
             {"role": "system", "content": render_tools(self.tools_registry.schemas())}
         ]
         self.lm = lm
-        self.tools = tools
         self.config = config
         self.transcript: list[dict] = []
 
