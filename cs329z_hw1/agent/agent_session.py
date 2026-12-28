@@ -16,6 +16,10 @@ class AgentSession:
         self.tools_registry = ToolRegistry(tools)
         self.transcript = []
         self.messages = []
+        self.mode = ""
+
+    def set_mode(self, mode: str) -> None:
+        self.mode = mode
 
     def send(self, user_message: str) -> AgentResult:
         # Aquí ocurre el ciclo del agente.
@@ -36,12 +40,15 @@ class AgentSession:
 
         while True:
             if malformed >= 3:
+                final_response = "Agent answer was malformed three times in a row"
                 status = "malformed"
                 break
             if tokens >= self.config.token_budget:
+                final_response = "Agent exceeded the token budget"
                 status = "token_budget"
                 break
             if turns >= self.config.max_turns:
+                final_response = "Agent reached the maximum number of turns"
                 status = "max_turns"
                 break
 
@@ -107,4 +114,5 @@ class AgentSession:
 
             malformed = 0
 
+        print(final_response)
         return AgentResult(final_response, status, self.transcript.copy())
