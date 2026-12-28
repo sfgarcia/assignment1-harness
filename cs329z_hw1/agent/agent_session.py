@@ -2,6 +2,7 @@ from copy import deepcopy
 
 from cs329z_hw1.agent.registry import ToolRegistry
 from cs329z_hw1.agent.tool_protocol import parse_response, render_tools
+from cs329z_hw1.cardinal import CARDINAL_TOOLS, cardinal_spec
 from cs329z_hw1.llm import OutputTruncated
 from cs329z_hw1.tokens import count_message_tokens, count_tokens
 from cs329z_hw1.types import (
@@ -15,24 +16,36 @@ from cs329z_hw1.types import (
     ToolSpec,
 )
 
+def _pending_tool(**_args):
+    raise NotImplementedError("Esta herramienta se implementará más adelante.")
+
+
+def _default_tools() -> list[ToolSpec]:
+    return [
+        cardinal_spec(name, f"Herramienta Cardinal: {name}.", _pending_tool)
+        for name in CARDINAL_TOOLS
+    ]
+
 
 class AgentSession:
     def __init__(self, lm: LMCallable, tools: list[ToolSpec] | None, config: AgentConfig):
-        if tools is None:
-            raise NotImplementedError("The default Cardinal tools are not wired up yet.")
-
+        session_tools = _default_tools() if tools is None else tools
+        if config.user:
+            session_tools.append(cardinal_spec("ask_user", "Pregunta al usuario.", _pending_tool))
+        if config.memory_dir:
+            session_tools.append(cardinal_spec("remember", "Guarda un dato en la memoria.", _pending_tool))
+            session_tools.append(cardinal_spec("recall", "Busca datos en la memoria.", _pending_tool))
+        self.tools_registry = ToolRegistry(session_tools)
+        self.messages = [
+            {"role": "system", "content": render_tools(self.tools_registry.schemas())}
+        ]
         self.lm = lm
         self.tools = tools
         self.config = config
-        self.tools_registry = ToolRegistry(tools)
         self.transcript: list[dict] = []
-        self.messages: list[Message] = [
-            {"role": "system", "content": render_tools(self.tools_registry.schemas())},
-        ]
-        self.mode = config.mode
 
     def set_mode(self, mode: str) -> None:
-        self.mode = mode
+        self.config.mode = mode
 
     def send(self, user_message: str) -> AgentResult:
         self._record_message("user", user_message)
