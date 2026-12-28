@@ -28,11 +28,9 @@ of this call.
 from __future__ import annotations
 
 from typing import Any, Callable, Optional
-import json
 
 from cs329z_hw1.types import (
     AgentConfig,
-    BM25Info,
     DocWindow,
     Email,
     LMCallable,
@@ -103,7 +101,7 @@ def run_bm25_build(docs: list[str]) -> Any:
     return bm25_build(docs)
 
 
-def run_bm25_search(index: BM25Info, query: str, k: int) -> list[tuple[int, float]]:
+def run_bm25_search(index: Any, query: str, k: int) -> list[tuple[int, float]]:
     """Problem (bm25).
 
     Return the top-k ``(doc_id, score)`` pairs for ``query`` as
@@ -183,7 +181,7 @@ def run_tool_registry(tools: list[ToolSpec]) -> Any:
       ``fn(**args)``: status "ok", ``content == str(return value)``.
     * The registry keeps working after any of these outcomes.
     """
-    from  cs329z_hw1.types import ToolRegistry
+    from cs329z_hw1.agent.registry import ToolRegistry
 
     return ToolRegistry(tools)
 
@@ -197,18 +195,9 @@ def run_render_tools(schemas: list[dict]) -> str:
     this text, the model must write a correct call for at least 18 of the 20
     requests in tests/fixtures/agent_protocol_requests.json.
     """
-    prompt = f"""
-        These are the tools you have available to use:
+    from cs329z_hw1.agent.tool_protocol import render_tools
 
-        {json.dumps(schemas, ensure_ascii=False)}
-
-        To call a tool, write optional text followed by exactly one call in
-        this format (use a JSON object for args, not a quoted string):
-        <tool_call>{{"name": "tool_name", "args": {{"parameter": "value"}}}}</tool_call>
-        Return only one call per response. If you do not need a tool, reply
-        with plain text and no call marker.
-    """
-    return prompt
+    return render_tools(schemas)
 
 
 def run_parse_response(text: str) -> ParsedResponse:
@@ -228,29 +217,9 @@ def run_parse_response(text: str) -> ParsedResponse:
       is exactly the original call, never a different one. If the cut is
       inside the arguments, ``tool_call`` is None and ``error`` is set.
     """
-    opening, closing = "<tool_call>", "</tool_call>"
-    start = text.find(opening)
-    if start == -1:
-        return ParsedResponse(text.strip())
+    from cs329z_hw1.agent.tool_protocol import parse_response
 
-    content_start = start + len(opening)
-    content = text[content_start:].lstrip()
-    try:
-        parsed, end = json.JSONDecoder().raw_decode(content)
-    except (json.JSONDecodeError, RecursionError):
-        return ParsedResponse(text.strip(), error="Invalid or incomplete tool call")
-
-    remainder = content[end:].lstrip()
-    if not remainder.startswith(closing):
-        return ParsedResponse(text.strip(), error="Missing tool call closing marker")
-    after = remainder[len(closing):]
-    if opening in after:
-        return ParsedResponse(text.strip(), error="Multiple tool calls")
-    if not isinstance(parsed, dict) or not isinstance(parsed.get("name"), str) or not parsed["name"] or not isinstance(parsed.get("args"), dict):
-        return ParsedResponse(text.strip(), error="Tool call requires a name and argument object")
-
-    remaining_text = (text[:start] + after).strip()
-    return ParsedResponse(remaining_text, ToolCall(parsed["name"], parsed["args"]))
+    return parse_response(text)
 
 
 def run_format_tool_call(text: str, call: ToolCall) -> str:
@@ -269,8 +238,9 @@ def run_format_tool_call(text: str, call: ToolCall) -> str:
       complete call in your own format.
     * ``call`` is not modified.
     """
-    payload = json.dumps({"name": call.name, "args": call.args}, ensure_ascii=False)
-    return f"{text.strip()}\n<tool_call>{payload}</tool_call>".strip()
+    from cs329z_hw1.agent.tool_protocol import format_tool_call
+
+    return format_tool_call(text, call)
 
 
 def run_agent_session(

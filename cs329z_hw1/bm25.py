@@ -1,6 +1,14 @@
 from cs329z_hw1.tokenizer import tokenize
-from cs329z_hw1.types import BM25Info
+from dataclasses import dataclass
 import math
+
+
+@dataclass
+class BM25Info:
+    index: dict[str, dict[int, int]]
+    document_length: list[int]
+    n_documents: int
+    avg_length: float
 
 def bm25_build(docs: list[str]):
     index = {}

@@ -15,7 +15,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Literal, Optional, TypedDict
-import jsonschema
 
 
 Message = dict  # {"role": "system" | "user" | "assistant", "content": str}
@@ -66,45 +65,6 @@ class ToolCall:
 class ToolResult:
     status: Status
     content: str
-
-@dataclass
-class ToolRegistry:
-
-    def __init__(self, tools: list[ToolSpec]):
-        self.tools = tools
-        self.tools_dict = {tool.name: tool for tool in tools}
-
-    def schemas(self) -> list[dict]:
-        schemas = []
-        for tool in self.tools:
-            schema = {}
-            schema["name"] = tool.name
-            schema["description"] = tool.description
-            schema["parameters"] = tool.parameters
-            schemas.append(schema)
-
-        return schemas
-
-    def validate(self, name: str, args: dict) -> ToolResult | None:
-        if name not in self.tools_dict:
-            return ToolResult("unknown_tool", "Unknown tool")
-        tool_params = self.tools_dict[name].parameters
-        validator = jsonschema.Draft202012Validator(tool_params)
-        try:
-            validator.validate(args)
-        except jsonschema.ValidationError as e:
-            return ToolResult("invalid_args", f"Invalid tool arguments, error: {e}")
-
-    def execute(self, name: str, args: dict) -> ToolResult:
-        if tool_result := self.validate(name, args):
-            return tool_result
-
-        try:
-            result = self.tools_dict[name].fn(**args)
-        except Exception as e:
-            return ToolResult("tool_error", str(e))
-        return ToolResult("ok", str(result))
-
 
 @dataclass
 class ParsedResponse:
@@ -197,9 +157,3 @@ class DocWindow(TypedDict):
     total_lines: int
     text: str
 
-@dataclass
-class BM25Info:
-    index: dict[str, dict[int, int]]
-    document_length: list[int]
-    n_documents: int
-    avg_length: float
