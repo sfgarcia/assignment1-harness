@@ -1,109 +1,97 @@
 from copy import deepcopy
-from typing import Optional
 
-from cs329z_hw1.types import AgentConfig, LMCallable, ToolSpec, AgentResult
 from cs329z_hw1.agent.registry import ToolRegistry
-from cs329z_hw1.agent.tool_protocol import render_tools, parse_response
-from cs329z_hw1.tokens import count_message_tokens, count_tokens
+from cs329z_hw1.agent.tool_protocol import parse_response, render_tools
 from cs329z_hw1.llm import OutputTruncated
+from cs329z_hw1.tokens import count_message_tokens, count_tokens
+from cs329z_hw1.types import (
+    AgentConfig,
+    AgentResult,
+    LMCallable,
+    Message,
+    StopReason,
+    ToolCall,
+    ToolResult,
+    ToolSpec,
+)
 
 
 class AgentSession:
-    def __init__(self, lm: LMCallable, tools: Optional[list[ToolSpec]], config: AgentConfig):
+    def __init__(self, lm: LMCallable, tools: list[ToolSpec] | None, config: AgentConfig):
+        if tools is None:
+            raise NotImplementedError("The default Cardinal tools are not wired up yet.")
+
         self.lm = lm
         self.tools = tools
         self.config = config
         self.tools_registry = ToolRegistry(tools)
-        self.transcript = []
-        self.messages = [{"role": "system", "content": render_tools(self.tools_registry.schemas())}]
+        self.transcript: list[dict] = []
+        self.messages: list[Message] = [
+            {"role": "system", "content": render_tools(self.tools_registry.schemas())},
+        ]
         self.mode = config.mode
 
     def set_mode(self, mode: str) -> None:
         self.mode = mode
 
     def send(self, user_message: str) -> AgentResult:
-        turns = 0
+        self._record_message("user", user_message)
         tokens = 0
-        malformed = 0
-        status = "done"
-        final_response = "Error"
-        self.messages.append({"role": "user", "content": user_message})
-        self.transcript.append({"type": "user", "content": user_message})
+        malformed_streak = 0
 
-        while True:
-            if malformed >= 3:
-                final_response = "Agent answer was malformed three times in a row"
-                status = "malformed"
-                break
-            if turns >= self.config.max_turns:
-                final_response = "Agent reached the maximum number of turns"
-                status = "max_turns"
-                break
+        for _ in range(self.config.max_turns):
             if tokens >= self.config.token_budget:
-                final_response = "Agent exceeded the token budget"
-                status = "token_budget"
-                break
+                return self._result("token_budget", "Agent reached the token budget.")
 
-            turns += 1
+            tokens += count_message_tokens(self.messages)
             try:
                 response = self.lm(self.messages)
-            except OutputTruncated as e:
-                malformed += 1
-                error_message = str(e)
-
-                self.transcript.append({
-                    "type": "error",
-                    "content": error_message,
-                })
-                self.messages.append({
-                    "role": "user",
-                    "content": error_message,
-                })
-                continue
-
-            parsed_response = parse_response(response)
-            tokens += count_message_tokens(self.messages) + count_tokens(response)
-
-            if parsed_response.error:
-                self.messages.extend([
-                    {"role": "assistant", "content": response},
-                    {"role": "user", "content": parsed_response.error},
-                ])
-                self.transcript.extend([
-                    {"type": "assistant", "content": response},
-                    {"type": "error", "content": parsed_response.error},
-                ])
-                malformed += 1
-                continue
-
-            if tool_call := parsed_response.tool_call:
-                self.transcript.append({"type": "assistant", "content": response})
-                self.transcript.append({
-                    "type": "tool_call",
-                    "name": tool_call.name,
-                    "args": tool_call.args,
-                })
-                tool_result = self.tools_registry.execute(tool_call.name, tool_call.args)
-                self.transcript.append({
-                    "type": "tool_result",
-                    "name": tool_call.name,
-                    "status": tool_result.status,
-                    "content": tool_result.content,
-                })
-                self.messages.extend([
-                    {"role": "assistant", "content": response},
-                    {"role": "user", "content": tool_result.content},
-                ])
-                final_response = parsed_response.text
-                if tool_result.status in {"unknown_tool", "invalid_args"}:
-                    malformed += 1
-                    continue
+            except OutputTruncated as error:
+                tokens += count_tokens(error.text)
+                self._record_message("user", str(error), event_type="error")
+                malformed = True
             else:
-                self.transcript.append({"type": "assistant", "content": response})
-                self.messages.append({"role": "assistant", "content": response})
-                final_response = response if response.strip() else "The agent returned an empty response."
-                break
+                tokens += count_tokens(response)
+                self._record_message("assistant", response)
+                parsed = parse_response(response)
+                if parsed.error is not None:
+                    self._record_message("user", parsed.error, event_type="error")
+                    malformed = True
+                elif parsed.tool_call is not None:
+                    result = self._execute_tool(parsed.tool_call)
+                    malformed = result.status in {"unknown_tool", "invalid_args"}
+                else:
+                    return self._result("done", parsed.text)
 
-            malformed = 0
+            malformed_streak = malformed_streak + 1 if malformed else 0
+            if malformed_streak == 3:
+                return self._result("malformed", "Agent reply was malformed three times in a row.")
 
-        return AgentResult(final_response, status, deepcopy(self.transcript))
+        return self._result("max_turns", "Agent reached the maximum number of turns.")
+
+    def _record_message(self, role: str, content: str, *, event_type: str | None = None) -> None:
+        self.messages.append({"role": role, "content": content})
+        self.transcript.append({"type": event_type or role, "content": content})
+
+    def _execute_tool(self, call: ToolCall) -> ToolResult:
+        self.transcript.append({
+            "type": "tool_call",
+            "name": call.name,
+            "args": deepcopy(call.args),
+        })
+        result = self.tools_registry.execute(call.name, call.args)
+        self.transcript.append({
+            "type": "tool_result",
+            "name": call.name,
+            "status": result.status,
+            "content": result.content,
+        })
+        self.messages.append({"role": "user", "content": result.content})
+        return result
+
+    def _result(self, status: StopReason, text: str) -> AgentResult:
+        return AgentResult(
+            text=text if text.strip() else "The agent returned an empty response.",
+            status=status,
+            transcript=deepcopy(self.transcript),
+        )
