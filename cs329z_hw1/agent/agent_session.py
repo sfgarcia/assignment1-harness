@@ -15,6 +15,7 @@ class AgentSession:
         self.config = config
         self.tools_registry = ToolRegistry(tools)
         self.transcript = []
+        self.messages = []
 
     def send(self, user_message: str) -> AgentResult:
         # Aquí ocurre el ciclo del agente.
@@ -23,10 +24,11 @@ class AgentSession:
         malformed = 0
         prompt = render_tools(self.tools_registry.schemas())
         status = "done"
-        messages = [
+        final_response = "Error"
+        self.messages.extend([
             {"role": "system", "content": prompt},
             {"role": "user", "content": user_message},
-        ]
+        ])
         self.transcript.extend([
             {"type": "system", "content": prompt},
             {"type": "user", "content": user_message},
@@ -45,7 +47,7 @@ class AgentSession:
 
             turns += 1
             try:
-                response = self.lm(messages)
+                response = self.lm(self.messages)
             except OutputTruncated as e:
                 malformed += 1
                 error_message = str(e)
@@ -54,23 +56,23 @@ class AgentSession:
                     "type": "error",
                     "content": error_message,
                 })
-                messages.append({
+                self.messages.append({
                     "role": "user",
                     "content": error_message,
                 })
                 continue
 
             parsed_response = parse_response(response)
-            tokens += count_message_tokens(messages) + count_tokens(response)
+            tokens += count_message_tokens(self.messages) + count_tokens(response)
 
             if parsed_response.error:
-                messages.extend([
+                self.messages.extend([
                     {"role": "assistant", "content": parsed_response.text},
                     {"role": "user", "content": parsed_response.error},
                 ])
                 self.transcript.extend([
-                    {"type": "assistant", "content": parsed_response.text},
-                    {"type": "user", "content": parsed_response.error},
+                    {"type": "assistant", "content": response},
+                    {"type": "error", "content": parsed_response.error},
                 ])
                 malformed += 1
                 continue
@@ -89,16 +91,20 @@ class AgentSession:
                     "status": tool_result.status,
                     "content": tool_result.content,
                 })
-                messages.extend([
+                self.messages.extend([
                     {"role": "assistant", "content": response},
                     {"role": "user", "content": tool_result.content},
                 ])
+                final_response = parsed_response.text
                 if tool_result.status in {"unknown_tool", "invalid_args"}:
                     malformed += 1
                     continue
             else:
+                self.transcript.append({"type": "assistant", "content": response})
+                self.messages.append({"role": "assistant", "content": response})
+                final_response = response
                 break
 
             malformed = 0
 
-        return AgentResult(parsed_response.text, status, self.transcript)
+        return AgentResult(final_response, status, self.transcript.copy())
