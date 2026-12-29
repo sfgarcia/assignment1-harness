@@ -396,7 +396,7 @@ def run_search_docs(index: DocumentIndex, query: str, k: int = 5) -> list[Search
     return search_docs(index, query, k)
 
 
-def run_read_doc(index: Any, doc_id: str, start_line: int = 1) -> DocWindow:
+def run_read_doc(index: DocumentIndex, doc_id: str, start_line: int = 1) -> DocWindow:
     """Problem (search_docs). Read a bounded window of one document in ``index``.
 
     Lines are those of ``text.splitlines()`` for the document's text in
@@ -412,4 +412,6 @@ def run_read_doc(index: Any, doc_id: str, start_line: int = 1) -> DocWindow:
     * An unknown ``doc_id``, or a ``start_line`` outside
       ``1..total_lines``, raises ValueError or LookupError.
     """
-    raise NotImplementedError
+    from cs329z_hw1.bm25 import read_doc
+    
+    return read_doc(index, doc_id, start_line)

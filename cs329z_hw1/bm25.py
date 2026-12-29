@@ -2,7 +2,8 @@ import math
 from dataclasses import dataclass
 
 from cs329z_hw1.tokenizer import tokenize
-from cs329z_hw1.types import SearchResult
+from cs329z_hw1.tokens import count_tokens
+from cs329z_hw1.types import DocWindow, SearchResult
 
 
 @dataclass
@@ -71,3 +72,15 @@ def search_docs(index: DocumentIndex, query: str, k: int = 5) -> list[SearchResu
         doc = SearchResult(doc_id=doc["doc_id"], title=doc["title"], snippet=doc["text"][:100])
         docs.append(doc)
     return docs
+
+def read_doc(index: DocumentIndex, doc_id: str, start_line: int = 1) -> DocWindow:
+    doc: str = index.by_doc_id[doc_id]["text"]
+    lines = doc.splitlines()
+    tokens = 0
+    end_line = start_line
+
+    while tokens + count_tokens(lines[end_line - 1]) <= 1500 and end_line < len(lines):
+        tokens += count_tokens(lines[end_line - 1]) + count_tokens("\n")
+        end_line += 1
+
+    return DocWindow(doc_id=doc_id, start_line=start_line, end_line=end_line - 1, total_lines=len(lines), text=doc)
