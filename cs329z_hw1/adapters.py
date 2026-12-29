@@ -29,6 +29,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Optional
 
+from cs329z_hw1.bm25 import DocumentIndex
 from cs329z_hw1.types import (
     AgentConfig,
     DocWindow,
@@ -361,7 +362,7 @@ def run_agent_session(
     return AgentSession(lm, tools, config)
 
 
-def run_build_doc_index(docs: list[dict]) -> Any:
+def run_build_doc_index(docs: list[dict]) -> DocumentIndex:
     """Problem (search_docs). Index the company documents.
 
     ``docs`` is what ``cs329z_hw1.data.load_docs()`` returns: one dict per
@@ -371,10 +372,12 @@ def run_build_doc_index(docs: list[dict]) -> Any:
     it to both; your ``search_docs`` and ``read_doc`` tools should build it
     the first time a tool needs it and share it.
     """
-    raise NotImplementedError
+    from cs329z_hw1.bm25 import build_doc_index
+
+    return build_doc_index(docs)
 
 
-def run_search_docs(index: Any, query: str, k: int = 5) -> list[SearchResult]:
+def run_search_docs(index: DocumentIndex, query: str, k: int = 5) -> list[SearchResult]:
     """Problem (search_docs). Search the documents in ``index``.
 
     Rules the tests check:
@@ -388,7 +391,9 @@ def run_search_docs(index: Any, query: str, k: int = 5) -> list[SearchResult]:
       document and its snippet contains the word.
     * The same call returns the same results every time.
     """
-    raise NotImplementedError
+    from cs329z_hw1.bm25 import search_docs
+
+    return search_docs(index, query, k)
 
 
 def run_read_doc(index: Any, doc_id: str, start_line: int = 1) -> DocWindow:

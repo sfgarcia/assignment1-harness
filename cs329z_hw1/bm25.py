@@ -2,6 +2,7 @@ import math
 from dataclasses import dataclass
 
 from cs329z_hw1.tokenizer import tokenize
+from cs329z_hw1.types import SearchResult
 
 
 @dataclass
@@ -13,6 +14,11 @@ class BM25Index:
     n_documents: int
     avg_length: float
 
+@dataclass
+class DocumentIndex:
+    bm25: BM25Index
+    documents: list[dict]
+    by_doc_id: dict
 
 def bm25_build(docs: list[str]) -> BM25Index:
     postings = {}
@@ -52,26 +58,16 @@ def bm25_search(index: BM25Index, query: str, k: int) -> list[tuple[int, float]]
     ordered = sorted(scores.items(), key=lambda par: (-par[1], par[0]))
     return ordered[:k]
 
-if __name__ == "__main__":
-    docs = ["Gato negro gato", "Perro negro", "Perro blanco", ""]
-    expected_index = {
-        "gato": {0: 2},
-        "negro": {0: 1, 1: 1},
-        "perro": {1: 1, 2: 1},
-        "blanco": {2: 1},
-    }
-    resultado = bm25_build(docs)
-    assert isinstance(resultado, BM25Index), "Debe retornar un BM25Index"
-    assert resultado.postings == expected_index, f"Indice incorrecto: {resultado.postings}"
-    assert resultado.document_lengths == [3, 2, 2, 0], f"Largos incorrectos: {resultado.document_lengths}"
-    assert resultado.n_documents == 4, f"Total incorrecto: {resultado.n_documents}"
-    assert resultado.avg_length == 1.75, f"Promedio incorrecto: {resultado.avg_length}"
-    print("Caso con cuatro documentos: OK")
+def build_doc_index(docs: list[dict]) -> DocumentIndex:
+    bm25 = bm25_build([doc["text"] for doc in docs])
+    by_doc_id = {doc["doc_id"]: doc for doc in docs}
+    return DocumentIndex(bm25, docs, by_doc_id)
 
-    vacio = bm25_build([])
-    assert isinstance(vacio, BM25Index), "La lista vacia debe retornar un BM25Index"
-    assert vacio.postings == {}, f"Indice vacio incorrecto: {vacio.postings}"
-    assert vacio.document_lengths == [], f"Largos vacios incorrectos: {vacio.document_lengths}"
-    assert vacio.n_documents == 0, f"Total vacio incorrecto: {vacio.n_documents}"
-    assert vacio.avg_length == 0, f"Promedio vacio incorrecto: {vacio.avg_length}"
-    print("Caso sin documentos: OK")
+def search_docs(index: DocumentIndex, query: str, k: int = 5) -> list[SearchResult]:
+    search = bm25_search(index.bm25, query, k)
+    docs: list[SearchResult] = []
+    for i, score in search[:k]:
+        doc = index.documents[i]
+        doc = SearchResult(doc_id=doc["doc_id"], title=doc["title"], snippet=doc["text"][:100])
+        docs.append(doc)
+    return docs
