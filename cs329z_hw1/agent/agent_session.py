@@ -36,7 +36,9 @@ def _cardinal_tools() -> list[ToolSpec]:
 
     implemented = {
         "search_docs": (
-            "Search company documents by keyword. Returns excerpts and document IDs.",
+            "Search company documents using a few distinctive keywords from the question. "
+            "Answer with the requested fact if an excerpt supplies it. Otherwise use read_doc "
+            "with a returned document ID or refine the search keywords.",
             search_docs,
         ),
         "read_doc": (
@@ -113,6 +115,14 @@ class AgentSession:
                 elif parsed.tool_call is not None:
                     result = self._execute_tool(parsed.tool_call)
                     malformed = result.status in {"unknown_tool", "invalid_args"}
+                elif not parsed.text:
+                    self._record_message(
+                        "user",
+                        "The reply was empty. Write a visible answer to the original question "
+                        "or a complete <tool_call> if you need more information.",
+                        event_type="error",
+                    )
+                    malformed = True
                 else:
                     return self._result("done", parsed.text)
 

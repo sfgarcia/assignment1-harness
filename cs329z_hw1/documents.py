@@ -1,6 +1,7 @@
 """Search and read company documents using a BM25 index."""
 
 import re
+from bisect import bisect_left
 from dataclasses import dataclass
 
 from cs329z_hw1.bm25 import BM25Index, bm25_build, bm25_search
@@ -32,14 +33,14 @@ def _search_snippet(text: str, query_terms: set[str]) -> str:
 
     # Match the same tokens as BM25, retaining character offsets for the quote.
     lowercase = text.lower()
-    match = next(
-        (word for word in re.finditer(r"[a-z0-9]+", lowercase) if word.group() in query_terms),
-        None,
-    )
-    if match is None:
+    matches = [
+        (word.group(), *word.span())
+        for word in re.finditer(r"[a-z0-9]+", lowercase)
+        if word.group() in query_terms
+    ]
+    if not matches:
         return text[:SNIPPET_MAX_CHARS].strip()
 
-    start, end = match.span()
     if len(lowercase) != len(text):
         # Some characters take more than one code point when lowercased.
         original_offsets = [
@@ -47,11 +48,28 @@ def _search_snippet(text: str, query_terms: set[str]) -> str:
             for offset, char in enumerate(text)
             for _ in char.lower()
         ]
-        start, end = original_offsets[start], original_offsets[end - 1] + 1
+        matches = [
+            (term, original_offsets[start], original_offsets[end - 1] + 1)
+            for term, start, end in matches
+        ]
 
-    context_before = max(0, (SNIPPET_MAX_CHARS - (end - start)) // 2)
-    window_start = min(max(0, start - context_before), len(text) - SNIPPET_MAX_CHARS)
-    return text[window_start:window_start + SNIPPET_MAX_CHARS].strip()
+    positions_by_term: dict[str, list[int]] = {}
+    for term, start, _ in matches:
+        positions_by_term.setdefault(term, []).append(start)
+
+    best_start, best_coverage = 0, -1
+    for _, start, end in matches:
+        context_before = max(0, (SNIPPET_MAX_CHARS - (end - start)) // 2)
+        window_start = min(max(0, start - context_before), len(text) - SNIPPET_MAX_CHARS)
+        window_end = window_start + SNIPPET_MAX_CHARS
+        coverage = sum(
+            bisect_left(positions, window_end) > bisect_left(positions, window_start)
+            for positions in positions_by_term.values()
+        )
+        if coverage > best_coverage:
+            best_start, best_coverage = window_start, coverage
+
+    return text[best_start:best_start + SNIPPET_MAX_CHARS].strip()
 
 
 def search_docs(index: DocumentIndex, query: str, k: int = 5) -> list[SearchResult]:

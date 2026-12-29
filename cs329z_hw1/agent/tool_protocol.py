@@ -14,8 +14,9 @@ def render_tools(schemas: list[dict]) -> str:
         To call a tool, write optional text followed by exactly one call in
         this format (use a JSON object for args, not a quoted string):
         <tool_call>{{"name": "tool_name", "args": {{"parameter": "value"}}}}</tool_call>
-        Return only one call per response. If you do not need a tool, reply
-        with plain text and no call marker.
+        Write the call literally in the visible reply using those tags. Use
+        at most one call per response. Once you have enough evidence, answer
+        the user's question directly in visible plain text.
     """
 
 
@@ -23,6 +24,11 @@ def parse_response(text: str) -> ParsedResponse:
     opening, closing = "<tool_call>", "</tool_call>"
     start = text.find(opening)
     if start == -1:
+        if "<｜DSML｜" in text or "<|DSML|" in text:
+            return ParsedResponse(
+                text.strip(),
+                error="Use <tool_call> with a JSON object containing name and args, followed by </tool_call>.",
+            )
         return ParsedResponse(text.strip())
 
     content_start = start + len(opening)
