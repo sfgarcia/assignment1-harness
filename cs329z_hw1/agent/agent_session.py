@@ -1,12 +1,13 @@
 from copy import deepcopy
-from functools import cache
+from functools import cache, partial
 
 from cs329z_hw1 import data, documents
 from cs329z_hw1.agent.registry import ToolRegistry
+from cs329z_hw1.agent.terminal_tool import run_terminal, truncate_output
 from cs329z_hw1.agent.tool_protocol import parse_response, render_tools
 from cs329z_hw1.cardinal import CARDINAL_TOOLS, cardinal_spec
 from cs329z_hw1.llm import OutputTruncated
-from cs329z_hw1.tokens import count_message_tokens, count_tokens
+from cs329z_hw1.tokens import CHARS_PER_TOKEN, MESSAGE_OVERHEAD, count_message_tokens, count_tokens
 from cs329z_hw1.types import (
     AgentConfig,
     AgentResult,
@@ -23,7 +24,7 @@ def _pending_tool(**_args) -> None:
     raise NotImplementedError("Esta herramienta se implementará más adelante.")
 
 
-def _cardinal_tools() -> list[ToolSpec]:
+def _cardinal_tools(config: AgentConfig) -> list[ToolSpec]:
     @cache
     def doc_index() -> documents.DocumentIndex:
         return documents.build_doc_index(data.load_docs())
@@ -46,6 +47,11 @@ def _cardinal_tools() -> list[ToolSpec]:
             "use end_line + 1 to continue if more lines remain.",
             read_doc,
         ),
+        "run_terminal": (
+            "Run a command in the workspace sandbox. Returns its exit code, stdout, and stderr. "
+            "Use narrow commands because long output is shortened.",
+            partial(run_terminal, config=config),
+        ),
     }
     tools = []
     for name in CARDINAL_TOOLS:
@@ -56,7 +62,7 @@ def _cardinal_tools() -> list[ToolSpec]:
 
 def _resolve_tools(tools: list[ToolSpec] | None, config: AgentConfig) -> list[ToolSpec]:
     if tools is None:
-        return _cardinal_tools()
+        return _cardinal_tools(config)
 
     session_tools = list(tools)
     registered_names = {tool.name for tool in session_tools}
@@ -98,7 +104,10 @@ class AgentSession:
             if tokens >= self.config.token_budget:
                 return self._result("token_budget", "Agent reached the token budget.")
 
-            tokens += count_message_tokens(self.messages)
+            context_tokens = count_message_tokens(self.messages)
+            if context_tokens > self.config.context_budget:
+                return self._result("token_budget", "Agent reached the model context limit.")
+            tokens += context_tokens
             try:
                 response = self.lm(self.messages)
             except OutputTruncated as error:
@@ -143,6 +152,10 @@ class AgentSession:
             "args": deepcopy(call.args),
         })
         result = self.tools_registry.execute(call.name, call.args)
+        if call.name == "run_terminal":
+            remaining_tokens = self.config.context_budget - count_message_tokens(self.messages)
+            max_chars = max(0, remaining_tokens - MESSAGE_OVERHEAD) * CHARS_PER_TOKEN
+            result = ToolResult(result.status, truncate_output(result.content, max_chars))
         self.transcript.append({
             "type": "tool_result",
             "name": call.name,
