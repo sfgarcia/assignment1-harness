@@ -2,6 +2,7 @@ from copy import deepcopy
 from functools import cache, partial
 
 from cs329z_hw1 import data, documents
+from cs329z_hw1.agent.compaction import ContextCompactor
 from cs329z_hw1.agent.registry import ToolRegistry
 from cs329z_hw1.agent.terminal_tool import run_terminal, truncate_output
 from cs329z_hw1.agent.tool_protocol import parse_response, render_tools
@@ -90,13 +91,14 @@ class AgentSession:
         ]
         self.lm = lm
         self.config = config
+        self._compactor = ContextCompactor()
         self.transcript: list[dict] = []
 
     def set_mode(self, mode: str) -> None:
         self.config.mode = mode
 
     def send(self, user_message: str) -> AgentResult:
-        self._record_message("user", user_message)
+        current_user = self._record_message("user", user_message)
         tokens = 0
         malformed_streak = 0
 
@@ -104,25 +106,33 @@ class AgentSession:
             if tokens >= self.config.token_budget:
                 return self._result("token_budget", "Agent reached the token budget.")
 
-            context_tokens = count_message_tokens(self.messages)
+            aux_lm = self.config.aux_lm if self.config.aux_lm is not None else self.lm
+            messages = self._compactor.prepare(
+                self.messages, current_user, self.config.context_budget, aux_lm,
+            )
+            context_tokens = count_message_tokens(messages)
             if context_tokens > self.config.context_budget:
                 return self._result("token_budget", "Agent reached the model context limit.")
             tokens += context_tokens
             try:
-                response = self.lm(self.messages)
+                response = self.lm(messages)
             except OutputTruncated as error:
                 tokens += count_tokens(error.text)
-                self._record_message("user", str(error), event_type="error")
+                self._record_message(
+                    "user", self._bound_feedback(str(error), current_user), event_type="error",
+                )
                 malformed = True
             else:
                 tokens += count_tokens(response)
                 self._record_message("assistant", response)
                 parsed = parse_response(response)
                 if parsed.error is not None:
-                    self._record_message("user", parsed.error, event_type="error")
+                    self._record_message(
+                        "user", self._bound_feedback(parsed.error, current_user), event_type="error",
+                    )
                     malformed = True
                 elif parsed.tool_call is not None:
-                    result = self._execute_tool(parsed.tool_call)
+                    result = self._execute_tool(parsed.tool_call, current_user)
                     malformed = result.status in {"unknown_tool", "invalid_args"}
                 elif not parsed.text:
                     self._record_message(
@@ -141,28 +151,39 @@ class AgentSession:
 
         return self._result("max_turns", "Agent reached the maximum number of turns.")
 
-    def _record_message(self, role: str, content: str, *, event_type: str | None = None) -> None:
-        self.messages.append({"role": role, "content": content})
+    def _record_message(self, role: str, content: str, *, event_type: str | None = None) -> Message:
+        message = {"role": role, "content": content}
+        self.messages.append(message)
+        if event_type == "error":
+            self._compactor.mark_feedback(message)
         self.transcript.append({"type": event_type or role, "content": content})
+        return message
 
-    def _execute_tool(self, call: ToolCall) -> ToolResult:
+    def _bound_feedback(self, content: str, current_user: Message) -> str:
+        budget = self.config.context_budget
+        required = [self.messages[0], current_user]
+        available = budget - count_message_tokens(required) - MESSAGE_OVERHEAD
+        # Leave room for conversation history even when a single result is very large.
+        limit = max(0, min(available, budget // 2))
+        return truncate_output(content, limit * CHARS_PER_TOKEN)
+
+    def _execute_tool(self, call: ToolCall, current_user: Message) -> ToolResult:
         self.transcript.append({
             "type": "tool_call",
             "name": call.name,
             "args": deepcopy(call.args),
         })
         result = self.tools_registry.execute(call.name, call.args)
-        if call.name == "run_terminal":
-            remaining_tokens = self.config.context_budget - count_message_tokens(self.messages)
-            max_chars = max(0, remaining_tokens - MESSAGE_OVERHEAD) * CHARS_PER_TOKEN
-            result = ToolResult(result.status, truncate_output(result.content, max_chars))
+        result = ToolResult(result.status, self._bound_feedback(result.content, current_user))
         self.transcript.append({
             "type": "tool_result",
             "name": call.name,
             "status": result.status,
             "content": result.content,
         })
-        self.messages.append({"role": "user", "content": result.content})
+        observation = {"role": "user", "content": result.content}
+        self.messages.append(observation)
+        self._compactor.mark_feedback(observation)
         return result
 
     def _result(self, status: StopReason, text: str) -> AgentResult:
