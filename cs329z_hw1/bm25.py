@@ -76,11 +76,16 @@ def search_docs(index: DocumentIndex, query: str, k: int = 5) -> list[SearchResu
 def read_doc(index: DocumentIndex, doc_id: str, start_line: int = 1) -> DocWindow:
     doc: str = index.by_doc_id[doc_id]["text"]
     lines = doc.splitlines()
-    tokens = 0
+    if not 1 <= start_line <= len(lines):
+        raise ValueError(f"Start line {start_line} is outside of allowed bounds 1 and {len(lines)}")
+
     end_line = start_line
+    choosen_text = "\n".join(lines[start_line - 1:end_line])
+    candidate_text = choosen_text
 
-    while tokens + count_tokens(lines[end_line - 1]) <= 1500 and end_line < len(lines):
-        tokens += count_tokens(lines[end_line - 1]) + count_tokens("\n")
+    while count_tokens(candidate_text) <= 1500 and end_line < len(lines) + 1:
+        choosen_text = candidate_text
         end_line += 1
+        candidate_text = "\n".join(lines[start_line - 1:end_line])
 
-    return DocWindow(doc_id=doc_id, start_line=start_line, end_line=end_line - 1, total_lines=len(lines), text=doc)
+    return DocWindow(doc_id=doc_id, start_line=start_line, end_line=end_line - 1, total_lines=len(lines), text=choosen_text)
