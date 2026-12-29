@@ -1,8 +1,51 @@
 """Formatting and parsing the agent's text-based tool calls."""
 
 import json
+import re
 
 from cs329z_hw1.types import ParsedResponse, ToolCall
+
+
+_DSML_MARKER = r"(?:｜DSML｜|\|DSML\|)"
+_DSML_CALL = re.compile(
+    rf"<{_DSML_MARKER}\s*calls>\s*"
+    rf'<{_DSML_MARKER}\s*invoke name="(?P<name>search_docs|read_doc)">'
+    rf"(?P<parameters>.*?)</{_DSML_MARKER}\s*invoke>\s*</{_DSML_MARKER}\s*calls>",
+    re.DOTALL,
+)
+_DSML_PARAMETER = re.compile(
+    rf'\s*<{_DSML_MARKER}\s*parameter name="([a-z_]+)" string="(true|false)">'
+    rf"(.*?)</{_DSML_MARKER}\s*parameter>",
+    re.DOTALL,
+)
+
+
+def _parse_dsml_document_call(text: str) -> ToolCall | None:
+    match = _DSML_CALL.fullmatch(text)
+    if match is None:
+        return None
+
+    parameters = match["parameters"]
+    args = {}
+    position = 0
+    while parameters[position:].strip():
+        parameter = _DSML_PARAMETER.match(parameters, position)
+        if parameter is None:
+            return None
+        name, is_string, value = parameter.groups()
+        if name in args:
+            return None
+        try:
+            args[name] = value if is_string == "true" else json.loads(value)
+        except (ValueError, RecursionError):
+            return None
+        position = parameter.end()
+
+    if "args" in args:
+        if len(args) != 1 or not isinstance(args["args"], dict):
+            return None
+        args = args["args"]
+    return ToolCall(match["name"], args)
 
 
 def render_tools(schemas: list[dict]) -> str:
@@ -22,6 +65,16 @@ def render_tools(schemas: list[dict]) -> str:
 
 def parse_response(text: str) -> ParsedResponse:
     opening, closing = "<tool_call>", "</tool_call>"
+    stripped = text.strip()
+    if stripped.startswith(("<｜DSML｜", "<|DSML|")):
+        call = _parse_dsml_document_call(stripped)
+        if call is not None:
+            return ParsedResponse("", call)
+        return ParsedResponse(
+            stripped,
+            error="Use <tool_call> with a JSON object containing name and args, followed by </tool_call>.",
+        )
+
     start = text.find(opening)
     if start == -1:
         if "<｜DSML｜" in text or "<|DSML|" in text:
