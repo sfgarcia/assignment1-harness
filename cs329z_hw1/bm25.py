@@ -1,5 +1,6 @@
 import math
 from dataclasses import dataclass
+from heapq import nsmallest
 
 from cs329z_hw1.tokenizer import tokenize
 
@@ -34,20 +35,26 @@ def bm25_build(docs: list[str]) -> BM25Index:
 
 
 def bm25_search(index: BM25Index, query: str, k: int) -> list[tuple[int, float]]:
+    if k <= 0:
+        return []
+
     k1 = 1.5
     b = 0.75
     scores = {}
     query_tokens = dict.fromkeys(tokenize(query))
     N = index.n_documents
+    lengths = index.document_lengths
+    avg_length = index.avg_length
 
     for token in query_tokens:
-        matches = index.postings.get(token, {})
+        matches = index.postings.get(token)
+        if not matches:
+            continue
         n = len(matches)
+        idf = math.log((N - n + 0.5) / (n + 0.5) + 1)
         for doc_id, freq in matches.items():
-            idf = math.log((N - n + 0.5) / (n + 0.5) + 1)
-            f = freq
-            contribution = (idf * f * (k1 + 1)) / (f + k1 * (1 - b + b * index.document_lengths[doc_id] / index.avg_length))
+            normalization = k1 * (1 - b + b * lengths[doc_id] / avg_length)
+            contribution = (idf * freq * (k1 + 1)) / (freq + normalization)
             scores[doc_id] = contribution + scores.get(doc_id, 0)
 
-    ordered = sorted(scores.items(), key=lambda par: (-par[1], par[0]))
-    return ordered[:k]
+    return nsmallest(k, scores.items(), key=lambda pair: (-pair[1], pair[0]))
