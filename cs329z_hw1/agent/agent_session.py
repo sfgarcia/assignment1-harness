@@ -1,5 +1,7 @@
 from copy import deepcopy
+from functools import cache
 
+from cs329z_hw1 import data, documents
 from cs329z_hw1.agent.registry import ToolRegistry
 from cs329z_hw1.agent.tool_protocol import parse_response, render_tools
 from cs329z_hw1.cardinal import CARDINAL_TOOLS, cardinal_spec
@@ -21,12 +23,38 @@ def _pending_tool(**_args) -> None:
     raise NotImplementedError("Esta herramienta se implementará más adelante.")
 
 
+def _cardinal_tools() -> list[ToolSpec]:
+    @cache
+    def doc_index() -> documents.DocumentIndex:
+        return documents.build_doc_index(data.load_docs())
+
+    def search_docs(query: str, k: int = 5):
+        return documents.search_docs(doc_index(), query, k)
+
+    def read_doc(doc_id: str, start_line: int = 1):
+        return documents.read_doc(doc_index(), doc_id, start_line)
+
+    implemented = {
+        "search_docs": (
+            "Search company documents by keyword. Returns excerpts and document IDs.",
+            search_docs,
+        ),
+        "read_doc": (
+            "Read consecutive lines of a company document by ID. Lines start at 1; "
+            "use end_line + 1 to continue if more lines remain.",
+            read_doc,
+        ),
+    }
+    tools = []
+    for name in CARDINAL_TOOLS:
+        description, fn = implemented.get(name, (f"Herramienta Cardinal: {name}.", _pending_tool))
+        tools.append(cardinal_spec(name, description, fn))
+    return tools
+
+
 def _resolve_tools(tools: list[ToolSpec] | None, config: AgentConfig) -> list[ToolSpec]:
     if tools is None:
-        return [
-            cardinal_spec(name, f"Herramienta Cardinal: {name}.", _pending_tool)
-            for name in CARDINAL_TOOLS
-        ]
+        return _cardinal_tools()
 
     session_tools = list(tools)
     registered_names = {tool.name for tool in session_tools}

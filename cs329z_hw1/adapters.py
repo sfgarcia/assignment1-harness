@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Optional
 
-from cs329z_hw1.bm25 import DocumentIndex
+from cs329z_hw1.documents import DocumentIndex
 from cs329z_hw1.types import (
     AgentConfig,
     DocWindow,
@@ -372,7 +372,7 @@ def run_build_doc_index(docs: list[dict]) -> DocumentIndex:
     it to both; your ``search_docs`` and ``read_doc`` tools should build it
     the first time a tool needs it and share it.
     """
-    from cs329z_hw1.bm25 import build_doc_index
+    from cs329z_hw1.documents import build_doc_index
 
     return build_doc_index(docs)
 
@@ -391,7 +391,7 @@ def run_search_docs(index: DocumentIndex, query: str, k: int = 5) -> list[Search
       document and its snippet contains the word.
     * The same call returns the same results every time.
     """
-    from cs329z_hw1.bm25 import search_docs
+    from cs329z_hw1.documents import search_docs
 
     return search_docs(index, query, k)
 
@@ -412,6 +412,6 @@ def run_read_doc(index: DocumentIndex, doc_id: str, start_line: int = 1) -> DocW
     * An unknown ``doc_id``, or a ``start_line`` outside
       ``1..total_lines``, raises ValueError or LookupError.
     """
-    from cs329z_hw1.bm25 import read_doc
+    from cs329z_hw1.documents import read_doc
     
     return read_doc(index, doc_id, start_line)
