@@ -3,6 +3,7 @@ from functools import cache, partial
 
 from cs329z_hw1 import data, documents
 from cs329z_hw1.agent.compaction import ContextCompactor
+from cs329z_hw1.agent.memory import MemoryStore
 from cs329z_hw1.agent.registry import ToolRegistry
 from cs329z_hw1.agent.terminal_tool import run_terminal, truncate_output
 from cs329z_hw1.agent.tool_protocol import parse_response, render_tools
@@ -25,7 +26,7 @@ def _pending_tool(**_args) -> None:
     raise NotImplementedError("Esta herramienta se implementará más adelante.")
 
 
-def _cardinal_tools(config: AgentConfig) -> list[ToolSpec]:
+def _cardinal_tools(config: AgentConfig, memory_tools: dict[str, ToolSpec]) -> list[ToolSpec]:
     @cache
     def doc_index() -> documents.DocumentIndex:
         return documents.build_doc_index(data.load_docs())
@@ -56,27 +57,43 @@ def _cardinal_tools(config: AgentConfig) -> list[ToolSpec]:
     }
     tools = []
     for name in CARDINAL_TOOLS:
+        if name in memory_tools:
+            tools.append(memory_tools[name])
+            continue
         description, fn = implemented.get(name, (f"Herramienta Cardinal: {name}.", _pending_tool))
         tools.append(cardinal_spec(name, description, fn))
     return tools
 
 
-def _resolve_tools(tools: list[ToolSpec] | None, config: AgentConfig) -> list[ToolSpec]:
+def _resolve_tools(
+    tools: list[ToolSpec] | None, config: AgentConfig, memory: MemoryStore | None,
+) -> list[ToolSpec]:
+    memory_tools = {}
+    if memory is not None:
+        memory_tools = {
+            "remember": cardinal_spec(
+                "remember",
+                "Save a concise fact for future sessions. Use when the user asks you to remember "
+                "something or explicitly supplies lasting context for future conversations, "
+                "such as their team or what an abbreviation means to them.",
+                memory.remember,
+            ),
+            "recall": cardinal_spec(
+                "recall",
+                "Search facts saved in this memory directory. Use keywords when the user asks "
+                "about earlier preferences, personal context, or facts you were asked to remember.",
+                memory.recall,
+            ),
+        }
     if tools is None:
-        return _cardinal_tools(config)
+        return _cardinal_tools(config, memory_tools)
 
     session_tools = list(tools)
     registered_names = {tool.name for tool in session_tools}
-    extras = {}
-    if config.user is not None:
-        extras["ask_user"] = "Pregunta al usuario."
-    if config.memory_dir is not None:
-        extras["remember"] = "Guarda un dato en la memoria."
-        extras["recall"] = "Busca datos en la memoria."
-
+    if config.user is not None and "ask_user" not in registered_names:
+        session_tools.append(cardinal_spec("ask_user", "Pregunta al usuario.", _pending_tool))
     session_tools.extend(
-        cardinal_spec(name, description, _pending_tool)
-        for name, description in extras.items()
+        spec for name, spec in memory_tools.items()
         if name not in registered_names
     )
     return session_tools
@@ -84,11 +101,18 @@ def _resolve_tools(tools: list[ToolSpec] | None, config: AgentConfig) -> list[To
 
 class AgentSession:
     def __init__(self, lm: LMCallable, tools: list[ToolSpec] | None, config: AgentConfig):
-        self.tools = _resolve_tools(tools, config)
+        memory = MemoryStore(config.memory_dir) if config.memory_dir is not None else None
+        self.tools = _resolve_tools(tools, config, memory)
         self.tools_registry = ToolRegistry(self.tools)
         self.messages = [
             {"role": "system", "content": render_tools(self.tools_registry.schemas())}
         ]
+        if memory is not None:
+            available = config.context_budget - count_message_tokens(self.messages)
+            preview_tokens = min(256, max(0, available // 8))
+            recent = memory.recent_context(max(0, preview_tokens - MESSAGE_OVERHEAD) * CHARS_PER_TOKEN)
+            if recent:
+                self.messages.append({"role": "user", "content": recent})
         self.lm = lm
         self.config = config
         self._compactor = ContextCompactor()
