@@ -9,7 +9,7 @@ from cs329z_hw1.types import ParsedResponse, ToolCall
 _DSML_MARKER = r"(?:｜DSML｜|\|DSML\|)"
 _DSML_CALL = re.compile(
     rf"<{_DSML_MARKER}\s*calls>\s*"
-    rf'<{_DSML_MARKER}\s*invoke name="(?P<name>search_docs|read_doc)">'
+    rf'<{_DSML_MARKER}\s*invoke name="(?P<name>search_docs|read_doc|search_emails|read_email)">'
     rf"(?P<parameters>.*?)</{_DSML_MARKER}\s*invoke>\s*</{_DSML_MARKER}\s*calls>",
     re.DOTALL,
 )
@@ -20,7 +20,7 @@ _DSML_PARAMETER = re.compile(
 )
 
 
-def _parse_dsml_document_call(text: str) -> ToolCall | None:
+def _parse_dsml_read_call(text: str) -> ToolCall | None:
     match = _DSML_CALL.fullmatch(text)
     if match is None:
         return None
@@ -67,7 +67,7 @@ def parse_response(text: str) -> ParsedResponse:
     opening, closing = "<tool_call>", "</tool_call>"
     stripped = text.strip()
     if stripped.startswith(("<｜DSML｜", "<|DSML|")):
-        call = _parse_dsml_document_call(stripped)
+        call = _parse_dsml_read_call(stripped)
         if call is not None:
             return ParsedResponse("", call)
         return ParsedResponse(
