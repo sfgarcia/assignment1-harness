@@ -296,6 +296,10 @@ class LM:
                 "input_tokens": usage["input"],
                 "cached_tokens": usage["cached"],
                 "output_tokens": usage["output"],
+                "reasoning_tokens": usage.get("reasoning", 0),
+                "visible_characters": len(text),
+                "has_visible_text": bool(text.strip()),
+                "native_tool_call_count": usage.get("native_tool_call_count", 0),
                 "cost_usd": cost,
                 "seconds": round(elapsed, 3),
                 "finish_reason": usage.get("finish_reason"),
@@ -405,6 +409,7 @@ class LM:
             "cached": cached,
             "output": u.completion_tokens,
             "reasoning": reasoning,
+            "native_tool_call_count": len(getattr(choice.message, "tool_calls", None) or ()),
             "finish_reason": getattr(choice, "finish_reason", None),
         }
         cost = getattr(u, "cost", None)  # OpenRouter's figure for this call
