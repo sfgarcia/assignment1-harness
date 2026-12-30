@@ -1,5 +1,7 @@
 """Registry for validating and executing agent tools."""
 
+from collections.abc import Callable
+
 import jsonschema
 
 from cs329z_hw1.types import ToolResult, ToolSpec
@@ -26,11 +28,17 @@ class ToolRegistry:
             return ToolResult("invalid_args", f"Invalid tool arguments, error: {e}")
         return None
 
-    def execute(self, name: str, args: dict) -> ToolResult:
+    def execute(
+        self, name: str, args: dict, *,
+        before_run: Callable[[ToolSpec], ToolResult | None] | None = None,
+    ) -> ToolResult:
         if tool_result := self.validate(name, args):
             return tool_result
+        tool = self.tools_dict[name]
+        if before_run is not None and (decision := before_run(tool)) is not None:
+            return decision
         try:
-            result = self.tools_dict[name].fn(**args)
+            result = tool.fn(**args)
         except Exception as e:
             return ToolResult("tool_error", str(e))
         return ToolResult("ok", str(result))

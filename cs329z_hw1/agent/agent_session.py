@@ -22,11 +22,14 @@ from cs329z_hw1.types import (
 )
 
 
+_APPROVAL_EXEMPT = {"ask_user", "remember", "recall"}
+
+
 def _pending_tool(**_args) -> None:
     raise NotImplementedError("Esta herramienta se implementará más adelante.")
 
 
-def _cardinal_tools(config: AgentConfig, memory_tools: dict[str, ToolSpec]) -> list[ToolSpec]:
+def _cardinal_tools(config: AgentConfig, configured_tools: dict[str, ToolSpec]) -> list[ToolSpec]:
     @cache
     def doc_index() -> documents.DocumentIndex:
         return documents.build_doc_index(data.load_docs())
@@ -57,8 +60,8 @@ def _cardinal_tools(config: AgentConfig, memory_tools: dict[str, ToolSpec]) -> l
     }
     tools = []
     for name in CARDINAL_TOOLS:
-        if name in memory_tools:
-            tools.append(memory_tools[name])
+        if name in configured_tools:
+            tools.append(configured_tools[name])
             continue
         description, fn = implemented.get(name, (f"Herramienta Cardinal: {name}.", _pending_tool))
         tools.append(cardinal_spec(name, description, fn))
@@ -68,9 +71,9 @@ def _cardinal_tools(config: AgentConfig, memory_tools: dict[str, ToolSpec]) -> l
 def _resolve_tools(
     tools: list[ToolSpec] | None, config: AgentConfig, memory: MemoryStore | None,
 ) -> list[ToolSpec]:
-    memory_tools = {}
+    configured_tools = {}
     if memory is not None:
-        memory_tools = {
+        configured_tools = {
             "remember": cardinal_spec(
                 "remember",
                 "Save a concise fact for future sessions. Use when the user asks you to remember "
@@ -85,15 +88,19 @@ def _resolve_tools(
                 memory.recall,
             ),
         }
+    if config.user is not None:
+        configured_tools["ask_user"] = cardinal_spec(
+            "ask_user",
+            "Ask the user a focused question when you need clarification, then use the answer.",
+            config.user.ask,
+        )
     if tools is None:
-        return _cardinal_tools(config, memory_tools)
+        return _cardinal_tools(config, configured_tools)
 
     session_tools = list(tools)
     registered_names = {tool.name for tool in session_tools}
-    if config.user is not None and "ask_user" not in registered_names:
-        session_tools.append(cardinal_spec("ask_user", "Pregunta al usuario.", _pending_tool))
     session_tools.extend(
-        spec for name, spec in memory_tools.items()
+        spec for name, spec in configured_tools.items()
         if name not in registered_names
     )
     return session_tools
@@ -115,11 +122,14 @@ class AgentSession:
                 self.messages.append({"role": "user", "content": recent})
         self.lm = lm
         self.config = config
+        self.mode = config.mode
         self._compactor = ContextCompactor()
         self.transcript: list[dict] = []
 
     def set_mode(self, mode: str) -> None:
-        self.config.mode = mode
+        if mode not in ("confirm", "auto"):
+            raise ValueError("Mode must be 'confirm' or 'auto'.")
+        self.mode = mode
 
     def send(self, user_message: str) -> AgentResult:
         current_user = self._record_message("user", user_message)
@@ -130,9 +140,16 @@ class AgentSession:
             if tokens >= self.config.token_budget:
                 return self._result("token_budget", "Agent reached the token budget.")
 
+            steering = None
+            if self.config.user is not None:
+                pending = self.config.user.pending_message()
+                if pending is not None:
+                    steering = self._record_message("user", pending)
+
             aux_lm = self.config.aux_lm if self.config.aux_lm is not None else self.lm
             messages = self._compactor.prepare(
                 self.messages, current_user, self.config.context_budget, aux_lm,
+                steering=steering,
             )
             context_tokens = count_message_tokens(messages)
             if context_tokens > self.config.context_budget:
@@ -197,7 +214,9 @@ class AgentSession:
             "name": call.name,
             "args": deepcopy(call.args),
         })
-        result = self.tools_registry.execute(call.name, call.args)
+        result = self.tools_registry.execute(
+            call.name, call.args, before_run=partial(self._approval_result, call),
+        )
         result = ToolResult(result.status, self._bound_feedback(result.content, current_user))
         self.transcript.append({
             "type": "tool_result",
@@ -209,6 +228,18 @@ class AgentSession:
         self.messages.append(observation)
         self._compactor.mark_feedback(observation)
         return result
+
+    def _approval_result(self, call: ToolCall, tool: ToolSpec) -> ToolResult | None:
+        if self.mode != "confirm" or tool.read_only or tool.name in _APPROVAL_EXEMPT:
+            return None
+        user = self.config.user
+        if user is None:
+            return ToolResult("denied", "No user is available to approve this action.")
+        decision = user.approve(deepcopy(call))
+        if not decision.approved:
+            reason = decision.reason.strip()
+            return ToolResult("denied", f"Action denied: {reason}" if reason else "Action denied by the user.")
+        return None
 
     def _result(self, status: StopReason, text: str) -> AgentResult:
         return AgentResult(

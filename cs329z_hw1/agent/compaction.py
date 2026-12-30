@@ -26,6 +26,7 @@ class ContextCompactor:
 
     def prepare(
         self, history: list[Message], current_user: Message, budget: int, aux_lm: LMCallable,
+        *, steering: Message | None = None,
     ) -> list[Message]:
         summary_message = self._summary_message(budget)
         summary_cost = _cost(summary_message) if summary_message else 0
@@ -34,8 +35,10 @@ class ContextCompactor:
             return self._with_summary(history, summary_message)
 
         protected = {id(history[0]), id(current_user), id(history[-1])}
-        if id(history[-1]) in self._feedback_ids and len(history) > 2:
-            previous = history[-2]
+        feedback_index = len(history) - (2 if steering is not None else 1)
+        if feedback_index > 0 and id(history[feedback_index]) in self._feedback_ids:
+            protected.add(id(history[feedback_index]))
+            previous = history[feedback_index - 1]
             if previous["role"] == "assistant":
                 required_cost = sum(_cost(m) for m in history if id(m) in protected)
                 if required_cost + _cost(previous) <= budget:
